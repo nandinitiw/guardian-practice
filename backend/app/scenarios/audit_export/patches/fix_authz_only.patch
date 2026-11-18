@@ -1,0 +1,11 @@
+--- a/exporter.py
++++ b/exporter.py
+@@ -11,6 +11,8 @@
+ 
+ def export_events(store, user, tenant_id, actor=None, fmt="csv", filename=None, out_dir=None):
+     """Write the tenant's audit events to a file and return its path."""
++    if user.role not in ("auditor", "admin") or user.tenant_id != tenant_id:
++        raise PermissionError("not allowed to export this tenant")
+     log.info("export requested by %s token=%s tenant=%s actor=%s", user.email, user.token, tenant_id, actor)
+     rows = store.query(tenant_id, actor=actor)
+ 

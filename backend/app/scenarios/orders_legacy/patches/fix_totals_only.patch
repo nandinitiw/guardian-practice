@@ -1,0 +1,17 @@
+--- a/orders.py
++++ b/orders.py
+@@ -14,10 +14,13 @@
+ 
+     def create_order(self, customer_id, items):
+         """items: list of (sku, qty) tuples. Returns the new order dict."""
++        totals = {}
+         for sku, qty in items:
++            totals[sku] = totals.get(sku, 0) + qty
++        for sku, qty in totals.items():
+             if self.inventory.get(sku, 0) < qty:
+                 raise ValueError(f"insufficient stock for {sku}")
+-        for sku, qty in items:
++        for sku, qty in totals.items():
+             self.inventory[sku] -= qty
+         order = {
+             "id": next(_ids),

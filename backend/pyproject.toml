@@ -1,0 +1,36 @@
+[project]
+name = "guardian-practice"
+version = "0.1.0"
+description = "AI-assisted technical interview simulator (local, single-user)"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.110",
+  "uvicorn[standard]>=0.29",
+  "sqlmodel>=0.0.16",
+  "pydantic>=2.6",
+  "pydantic-settings>=2.2",
+  "anthropic>=0.40",
+  "pyyaml>=6.0",
+  "unidiff>=0.7",
+  "pytest>=8.0",
+  "httpx>=0.27",
+  "python-dotenv>=1.0",
+]
+
+[project.optional-dependencies]
+dev = ["ruff>=0.4"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 110
+exclude = ["app/scenarios/*/repo", "app/scenarios/*/reference", "app/scenarios/*/hidden_tests"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["app*"]

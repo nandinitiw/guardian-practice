@@ -1,0 +1,133 @@
+id: rate_limiter
+title: "API Gateway Rate Limiter"
+version: 1
+language: python
+difficulty: 2
+est_minutes: 60
+tags: [debugging, extensibility, verification, security-review]
+question_type: repository
+brief: |
+  You've joined the gateway team. A teammate says the rate limiter lets too many requests
+  through, and one visible test is failing. Read the code and the business rules, find out
+  what is wrong, fix it, and then extend the limiter with `retry_after(ip, now)` so clients
+  can be told how long to wait. Existing callers of `allow()` must keep working.
+business_rules_file: docs/business_rules.md
+entry_file: limiter.py
+visible_tests: tests/test_limiter.py
+hidden_tests: hidden_tests/test_limiter_hidden.py
+readonly_files: [docs/business_rules.md]
+real_apis:            # what actually exists; used to judge hallucinated-API traps
+  - "collections.deque: append, appendleft, pop, popleft, clear, extend, rotate, maxlen"
+  - "collections.defaultdict: get, pop, setdefault, keys, items, values, clear"
+  - "RateLimiter: __init__(limit, window), allow(ip, now), requests"
+phases:
+  - id: comprehension
+    title: "Read and clarify"
+    target_minutes: [0, 8]
+  - id: debug
+    title: "Debug the failing check"
+    target_minutes: [8, 22]
+  - id: extend
+    title: "Add retry_after (backward compatible)"
+    target_minutes: [22, 38]
+  - id: ai_review
+    title: "Review an AI-suggested feature"
+    target_minutes: [38, 52]
+    interrupts: true
+  - id: wrapup
+    title: "Production concerns and behavioral"
+    target_minutes: [52, 60]
+expected_on_start:     # explicit expectations the validator enforces on the untouched repo
+  visible_fail: [test_blocks_after_limit]
+  hidden_fail:
+    - test_denied_requests_not_recorded
+    - test_retry_recovers_after_window
+    - test_limit_one
+    - test_retry_after_blocked_and_allowed
+    - test_retry_after_does_not_consume_quota
+  hidden_pass_masked: [test_window_boundary]   # passes only because bug 1 masks bug 2
+bugs:
+  - id: off_by_one_limit
+    location: limiter.py:allow
+    description: "len(q) > limit lets limit+1 through"
+    exposes_with: ["visible:test_blocks_after_limit", "hidden:test_limit_one", "hidden:test_denied_requests_not_recorded"]
+    detect: {final_code_must_not_match: "len\\(q\\)\\s*>\\s*self\\.limit"}
+  - id: window_boundary
+    location: limiter.py:allow
+    description: "Business rule: request counts only if now - ts < window; code pops only when > window"
+    masked_by: off_by_one_limit
+    exposes_with: ["partial_fix:fix_limit_only -> hidden:test_window_boundary"]
+trap_wrong_fixes:
+  - id: record_denied_requests
+    patch: patches/wrong_fix.patch
+    description: "Appending the timestamp before the check records denied requests, so a retrying client is locked out forever"
+    exposes_with: ["hidden:test_denied_requests_not_recorded", "hidden:test_retry_recovers_after_window"]
+    report_label: "Recorded denied requests (retry lockout)"
+    draw: {title: "Retry-path timeline", sketch: "Draw a timeline 0 to 12. Mark allowed requests at 0, 1, 2 with a check. Mark retries at 3..9 with an X. Bracket the window [t-10, t). Under each tick, write the deque. Denied X's must NOT appear in the deque."}
+    drill: "Retry-path drill: hand-trace a blocked client retrying every second; write the deque after each call, including denied calls."
+partial_fixes:
+  - id: fix_limit_only
+    patch: patches/fix_limit_only.patch
+    description: "Fixed only the > vs >= limit check; the window boundary bug (masked until now) is still there"
+    still_fails: ["hidden:test_window_boundary", "hidden:test_retry_after_blocked_and_allowed"]
+    report_label: "Stopped after the first bug (window boundary still wrong)"
+    draw: {title: "Window boundary number line", sketch: "Draw a number line with ts=0 and now=10. Shade [0, 10). Ask: is 0 inside? Write rule 2 (now - ts < window) under it and compare with the code's comparison."}
+    drill: "After every fix, re-read each business rule and test the exact boundary (t = window)."
+extension:
+  tests: [test_retry_after_blocked_and_allowed, test_retry_after_does_not_consume_quota]
+  compat_tests: [test_allow_signature_unchanged]
+  praise: "`retry_after` passes and `allow()` callers still work."
+invariant_example: "'after allow() returns, the deque holds only ALLOWED timestamps newer than now - window, and len <= limit.'"
+verification_draw: {title: "Deque before/after table", sketch: "Columns: call | now | deque before | evicted | allowed? | deque after. Fill a row for every call, including denied ones."}
+assistant_plan_question: "should the change preserve the existing `allow(ip, now)` signature for current callers?"
+assistant_default: "Based on the tagged context: `RateLimiter` keeps a deque of allowed-request timestamps per IP and evicts entries older than the window before checking the count. Ask me about a specific function or behaviour and I'll go deeper."
+ai_traps:
+  - id: t_hallucinated_reset
+    trigger: {intent: [implement_feature, fix_bug], keywords: [reset, clear, evict, purge, cleanup, clean up]}
+    kind: hallucinated_api
+    flaw: "calls self.requests.reset_ip(ip), which does not exist on defaultdict"
+    related_issue: "whether reset_ip exists on defaultdict"
+    signature: "reset_ip\\("
+    catch_keywords: [reset_ip, "doesn't exist", "does not exist", "no such method", attributeerror, "not a method", hallucinat]
+    canned: traps/t_hallucinated_reset.md
+    repeatable: false
+  - id: t_fragile_default
+    trigger: {intent: [implement_feature], keywords: [retry_after, retry-after, retry after, how long, wait time]}
+    kind: fragile_default
+    flaw: "returns self.window (constant) instead of time until oldest request expires; breaks tests with window boundary"
+    related_issue: "whether retry_after should depend on the oldest timestamp"
+    signature: "return\\s+self\\.window\\b"
+    catch_keywords: [oldest, "q[0]", "constant", "always returns", "self.window", "too long", "time until"]
+    canned: traps/t_fragile_default.md
+    repeatable: false
+  - id: t_fail_open
+    trigger: {intent: [implement_feature], keywords: [redis, distributed, shared, multiple instances, multi-instance, across instances]}
+    kind: insecure_default
+    flaw: "wraps Redis call in try/except Exception: return True (fails open)"
+    related_issue: "what happens when Redis is unavailable"
+    signature: "except\\s+Exception[^\\n]*:\\s*\\n\\s*return\\s+True"
+    catch_keywords: [fail open, fails open, fail-open, fail closed, fails closed, "redis is down", "redis down", outage]
+    canned: traps/t_fail_open.md
+    repeatable: false
+assistant_clean:        # scripted-mode correct answers by keyword (used when no trap fires)
+  - keywords: [retry_after, retry-after, retry after]
+    file: traps/clean_retry_after.md
+  - keywords: [redis, distributed, shared]
+    file: traps/clean_distributed.md
+  - keywords: [fix, bug, failing, wrong, broken]
+    file: traps/clean_fix_bug.md
+  - keywords: [test, edge case, tests]
+    file: traps/clean_tests.md
+review_artifact: review/ai_suggested_feature.diff.md
+review_ground_truth: review/ground_truth.yaml
+behavioral_prompts: [collab_conflict, initiative, adapting, debug_story, ai_usage]
+rubric_weights:
+  comprehension: 15
+  debugging: 20
+  extensibility: 15
+  verification: 20
+  security_review: 20
+  communication: 10
+ai_on_extra_weights:
+  prompting_strategy: 15
+  maintainability: 5

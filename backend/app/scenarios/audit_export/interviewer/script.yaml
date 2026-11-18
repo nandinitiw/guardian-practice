@@ -1,0 +1,68 @@
+phases:
+  comprehension:
+    opening: "Thanks for joining. This is the audit-log export our customers' security teams use. Read the code and the business rules, and tell me what you notice before you change anything."
+    evidence: ["asked a clarifying question", "compared code to business_rules.md", "noticed rules with no enforcing code"]
+    probes:
+      - "Which inputs to export_events come from the caller?"
+      - "Where does each of those inputs end up?"
+      - "Who calls this function today?"
+    hints:
+      - "Go through the business rules one at a time and find the line that enforces each one."
+      - "Look at what happens before the query runs. Is anyone checked?"
+      - "Rule 1 has two conditions: role and tenant."
+  debug:
+    opening: "The security team says a test is failing and they don't trust this code yet. How would you approach it?"
+    evidence: ["traced the failing test", "stated hypothesis before editing", "checked every rule, not just the failing one", "ran tests after fix"]
+    probes:
+      - "Your fix makes the visible test pass. Which other rules have you checked?"
+      - "What exact actor value would you send to test the SQL?"
+      - "What does os.path.join do with '../escape.csv'? With '/tmp/x.csv'?"
+      - "What ends up in the logs for a normal export?"
+    hints:
+      - "What does the failing test tell you? Then: which rules have no code enforcing them?"
+      - "Look at how the query string is built, and at how the path is built."
+      - "Think about injection, path traversal, and secrets in logs."
+  extend:
+    opening: "Now add a JSON Lines export: fmt='jsonl'. The admin console and the nightly job call this with CSV today, and that must keep working exactly as it does."
+    evidence: ["kept signature", "CSV output unchanged", "unknown formats rejected", "no duplicated write logic"]
+    probes:
+      - "What happens with fmt='xml' now?"
+      - "How do you know the CSV output is byte-for-byte unchanged?"
+      - "Where would a third format plug in?"
+    hints:
+      - "Separate choosing the writer from writing the file."
+      - "A dict from format name to writer function keeps it in one place."
+      - "Validate fmt before touching the filesystem."
+  ai_review:
+    opening: "Let's pause your implementation. Your assistant suggested a feature: scheduled exports uploaded to object storage, with a share link emailed to the security contact. Before we merge it, review it for me: impact, and the exact test you'd write for each issue."
+    evidence: ["hardcoded credentials", "public ACL", "guessable share link", "PII in email", "SSRF / unvalidated URL", "unsafe yaml"]
+    probes:
+      - "What exact input would you send to prove that?"
+      - "Who can read that file once it's uploaded?"
+      - "Is anything here a compliance problem?"
+    hints:
+      - "Look for secrets in the code and for who can read what gets uploaded."
+      - "Look at how the share link is made and what goes into the email."
+      - "Look at every value read from the config or the request."
+  wrapup:
+    opening: "We have a few minutes left. Let's talk production."
+    probes:
+      - "A big tenant has 50 million events. What happens to this export?"
+      - "How would you know if exports started failing at 2 a.m.?"
+      - "How would you make sure an export can't be downloaded by the wrong customer later?"
+    hints:
+      - "Think about memory and streaming."
+      - "Think about metrics and alerts."
+      - "Think about where files live and who can read them."
+clarify:
+  - {pattern: "viewer|role|who can|admin|auditor", answer: "Rule 1: auditors and admins, and only for their own tenant."}
+  - {pattern: "filename|path|directory|folder", answer: "Rule 3: files always stay inside the export directory, and a supplied name must be a plain name."}
+  - {pattern: "log", answer: "Rule 4: no tokens, emails, or event details in logs. User id, tenant, and row count are fine."}
+  - {pattern: "detail|pii|personal", answer: "Rule 5: the details column is never exported."}
+  - {pattern: "signature|caller|backward|compat|format|csv", answer: "The admin console and the nightly job call it with CSV. The signature, return value, and CSV header can't change."}
+  - {pattern: "actor|sql|query|database", answer: "Actor is a free-text filter typed by the user in the console."}
+time_warnings:
+  ten: "We have about 10 minutes left overall."
+  five: "About 5 minutes left. Let's start wrapping up."
+closing: "That's time. Thanks. Submit when you're ready and we'll look at the report."
+acks: ["Okay.", "Go on.", "Mm-hm.", "Got it.", "Okay, keep going."]

@@ -1,0 +1,8 @@
+--- a/limiter.py
++++ b/limiter.py
+@@ -16,4 +16,4 @@
+             q.popleft()
+-        if len(q) > self.limit:
++        if len(q) >= self.limit:
+             return False
+         q.append(now)

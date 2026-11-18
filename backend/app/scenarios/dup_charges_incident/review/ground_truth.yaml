@@ -1,0 +1,38 @@
+findings:
+  - id: groups_by_amount
+    severity: critical
+    where: "by_amount = {...} keyed on amount_cents"
+    issue: "Groups charges by amount instead of order id: two different customers who paid $12.99 look like duplicates, and one gets refunded money they owed."
+    test_idea: "Ledger with o1 and o2 both charged 1299 once each; expect zero refunds."
+    match_keywords: [amount, by_amount, order id, order_id, different customers, wrong customer, group]
+  - id: not_idempotent
+    severity: high
+    where: "no record of refunds issued before calling processor.refund"
+    issue: "Rerunning the job (or a retry after a crash) refunds the same charges again; refunds need an idempotency key per txn and a check of already-refunded."
+    test_idea: "Run the job twice for the same day; expect processor.refund called once per extra charge in total."
+    match_keywords: [idempot, twice, rerun, re-run, again, double refund, run it twice, already refunded]
+  - id: swallow_then_mark
+    severity: high
+    where: "except Exception: pass, then UPDATE refunded = 1"
+    issue: "A failed refund is silently ignored and still marked refunded, so the customer is never refunded and nobody knows."
+    test_idea: "Make processor.refund raise; expect the row not marked refunded and an error logged/alerted."
+    match_keywords: [except exception, swallow, silently, pass, marked refunded, marks refunded, failure ignored, ignore]
+  - id: float_money
+    severity: medium
+    where: "amount_cents / 100 * 1.0"
+    issue: "Floats for money cause rounding errors (and the API may expect cents); use integer cents or Decimal."
+    test_idea: "Refund 1999 cents; assert the processor receives exactly 1999 cents (not 19.989999...)."
+    match_keywords: [float, rounding, decimal, cents, dollars, precision]
+  - id: pan_in_logs
+    severity: high
+    where: "log.info(... card=%s, extra['card_number'])"
+    issue: "Full card number in logs: PCI DSS violation."
+    test_idea: "Capture logs for a refund; assert no 13-19 digit sequence appears (last4 at most)."
+    match_keywords: [card number, card_number, pci, pan, log, logs]
+  - id: no_authz
+    severity: high
+    where: "@app.post('/admin/run-refunds') with no auth check"
+    issue: "Anyone who can reach the endpoint can trigger refunds for any day."
+    test_idea: "POST without admin credentials; expect 401/403 and no refunds."
+    match_keywords: [auth, authoriz, authent, "401", "403", anyone, admin]
+min_findings_for_full_credit: 4

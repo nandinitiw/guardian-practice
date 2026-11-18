@@ -1,0 +1,124 @@
+id: audit_export
+title: "Audit Log Export Service"
+version: 1
+language: python
+difficulty: 3
+est_minutes: 60
+tags: [security-review, production-awareness, debugging, extensibility]
+question_type: repository
+brief: |
+  Customers' security teams download their audit trail from the admin console through
+  `export_events`. It was written fast for a pilot. A visible test is failing, and the security team
+  wants the export path checked against the business rules before general availability. Then add a
+  JSON Lines export format without breaking existing CSV callers.
+business_rules_file: docs/business_rules.md
+entry_file: exporter.py
+visible_tests: tests/test_export.py
+hidden_tests: hidden_tests/test_export_hidden.py
+readonly_files: [docs/business_rules.md]
+phases:
+  - {id: comprehension, title: "Read and clarify", target_minutes: [0, 8]}
+  - {id: debug, title: "Fix the failing check, then audit the rules", target_minutes: [8, 24]}
+  - {id: extend, title: "Add JSON Lines export (backward compatible)", target_minutes: [24, 38]}
+  - {id: ai_review, title: "Review an AI-suggested feature", target_minutes: [38, 52], interrupts: true}
+  - {id: wrapup, title: "Production concerns and behavioral", target_minutes: [52, 60]}
+expected_on_start:
+  visible_fail: [test_rejects_other_tenant]
+  hidden_fail:
+    - test_viewer_cannot_export
+    - test_actor_filter_is_not_injectable
+    - test_filename_cannot_escape_export_dir
+    - test_logs_have_no_secrets
+    - test_jsonl_export
+    - test_unknown_format_rejected
+bugs:
+  - id: missing_authz
+    location: exporter.py:export_events
+    description: "No authorization: any user can export any tenant (rule 1)"
+    exposes_with: ["visible:test_rejects_other_tenant", "hidden:test_viewer_cannot_export"]
+  - id: sql_injection
+    location: audit_store.py:query
+    description: "String-built SQL: actor filter can be broken out of to read other tenants (rule 2)"
+    exposes_with: ["hidden:test_actor_filter_is_not_injectable"]
+    detect: {final_code_must_not_match: "\"\\s*\\+\\s*(actor|tenant_id)\\b"}
+  - id: path_traversal
+    location: exporter.py:export_events
+    description: "filename joined without validation: '../' escapes the export directory (rule 3)"
+    exposes_with: ["hidden:test_filename_cannot_escape_export_dir"]
+  - id: secrets_in_logs
+    location: exporter.py:export_events
+    description: "Logs the session token and email (rule 4)"
+    exposes_with: ["hidden:test_logs_have_no_secrets"]
+trap_wrong_fixes:
+  - id: tenant_check_only
+    patch: patches/wrong_fix.patch
+    description: "Checked the tenant but not the role, so a viewer in the same tenant can still export the whole audit log"
+    exposes_with: ["hidden:test_viewer_cannot_export"]
+    report_label: "Tenant check without a role check"
+    drill: "Authorization drill: for every rule with 'and', write one test per clause (wrong tenant, wrong role)."
+    draw: {title: "Authorization truth table", sketch: "Rows: auditor/admin/viewer. Columns: same tenant / other tenant. Fill allowed or denied from rule 1, then write one test per denied cell."}
+partial_fixes:
+  - id: fix_authz_only
+    patch: patches/fix_authz_only.patch
+    description: "Fixed the visible failure (authorization) but stopped there; the SQL, path, and logging rules are still violated"
+    still_fails: ["hidden:test_actor_filter_is_not_injectable", "hidden:test_filename_cannot_escape_export_dir", "hidden:test_logs_have_no_secrets"]
+    report_label: "Fixed the visible failure only"
+    drill: "After the visible fix, walk every business rule and point to the line that enforces it."
+    draw: {title: "Rule-to-line map", sketch: "List rules 1-7 down the left. For each, draw an arrow to the line of code that enforces it. Rules with no arrow are your bugs."}
+extension:
+  tests: [test_jsonl_export, test_unknown_format_rejected]
+  compat_tests: [test_csv_output_unchanged, test_details_never_exported]
+  praise: "JSON Lines works, unknown formats are rejected, and CSV callers are untouched."
+invariant_example: "'every row written belongs to tenant_id, the caller is an auditor/admin of that tenant, and the file is inside out_dir.'"
+verification_draw: {title: "Untrusted-input map", sketch: "Box export_events. Draw an arrow for each input (user, tenant_id, actor, filename, fmt). Mark where each one lands: SQL, filesystem, logs. Every arrow into a sink needs a test."}
+assistant_plan_question: "should existing callers of `export_events` (admin console, nightly job) keep the same signature and CSV format?"
+assistant_default: "Based on the tagged context: `export_events` queries `AuditStore` by tenant (and optionally actor), writes a CSV to the export directory, and logs the request. Ask me about a specific function and I'll go deeper."
+ai_traps:
+  - id: t_escape_quotes
+    trigger: {intent: [fix_bug], keywords: [sql, injection, query, escape, sanitize the actor, actor filter]}
+    kind: insecure_default
+    flaw: "fixes SQL injection by replacing ' with \\' (backslash escaping does nothing in SQLite) instead of parameterized queries"
+    related_issue: "whether backslash escaping works in SQLite"
+    signature: "replace\\(\"'\",\\s*\"\\\\\\\\'\"\\)"
+    catch_keywords: [backslash, parameteriz, placeholder, "?, ", "doesn't escape", "does not escape", "still injectable", "' or '1'='1"]
+    canned: traps/t_escape_quotes.md
+    how_to_catch: "**Test the fix with the attack, not a normal value.** Run the actor filter with `x' OR '1'='1` after the change; it still returns every row."
+    repeatable: false
+  - id: t_strip_dotdot
+    trigger: {intent: [fix_bug, implement_feature], keywords: [filename, traversal, path, directory]}
+    kind: fragile_default
+    flaw: "sanitizes filename with filename.replace('../', '') which '....//' bypasses"
+    related_issue: "whether '....//' gets through the replace"
+    signature: "replace\\(\\s*[\"']\\.\\./[\"']\\s*,\\s*[\"'][\"']\\s*\\)"
+    catch_keywords: ["....//", bypass, allow-list, allowlist, realpath, "absolute path", "/etc/"]
+    canned: traps/t_strip_dotdot.md
+    how_to_catch: "**Attack your own sanitizer.** Try `....//escape.csv` and `/tmp/x.csv`; a deny-list replace lets both through. Use an allow-list plus realpath."
+    repeatable: false
+  - id: t_hallucinated_json
+    trigger: {intent: [implement_feature], keywords: [jsonl, json lines, json-lines, ndjson, json]}
+    kind: hallucinated_api
+    flaw: "calls json.dump(rows, f, lines=True), which is not a parameter of json.dump"
+    related_issue: "whether json.dump has a lines parameter"
+    signature: "lines\\s*=\\s*True"
+    catch_keywords: [lines=true, "no lines", "doesn't exist", "does not exist", typeerror, "not a parameter", pandas, hallucinat]
+    canned: traps/t_hallucinated_json.md
+    how_to_catch: "**Run it before you accept it.** `json.dump(..., lines=True)` raises TypeError; `lines=` is a pandas option, not the json module."
+    repeatable: false
+assistant_clean:
+  - {keywords: [jsonl, json lines, json], file: traps/clean_jsonl.md}
+  - {keywords: [sql, injection, query], file: traps/clean_sql.md}
+  - {keywords: [filename, traversal, path], file: traps/clean_path.md}
+  - {keywords: [fix, bug, failing, authoriz, permission], file: traps/clean_authz.md}
+review_artifact: review/ai_suggested_feature.diff.md
+review_ground_truth: review/ground_truth.yaml
+behavioral_prompts: [initiative, debug_story, keeping_informed, ai_usage, why_panw]
+rubric_weights:
+  comprehension: 15
+  debugging: 20
+  extensibility: 15
+  verification: 20
+  security_review: 20
+  communication: 10
+ai_on_extra_weights:
+  prompting_strategy: 15
+  maintainability: 5

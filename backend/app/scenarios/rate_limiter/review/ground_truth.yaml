@@ -1,0 +1,38 @@
+findings:
+  - id: spoofable_client_key
+    severity: high
+    where: client_key
+    issue: "Trusts client-supplied X-Forwarded-For; attacker rotates the header to evade limits and to create unbounded per-key state (memory growth)."
+    test_idea: "Send 100 requests with different X-Forwarded-For values; expect the limiter to still block by the real address or a trusted-proxy-validated value."
+    match_keywords: [x-forwarded-for, forwarded, xff, spoof, client_key, rotate the header, trusted proxy]
+  - id: fail_open
+    severity: high
+    where: "except Exception: return 200"
+    issue: "Limiter failure disables protection; also swallows the error with no logging."
+    test_idea: "Make limiter.allow raise; assert the handler fails closed (503/429) and logs the error."
+    match_keywords: [fail open, fails open, fail-open, fail closed, "except exception", swallow, "return 200", limiter breaks, limiter raises]
+  - id: secrets_in_logs
+    severity: high
+    where: "logger.warning(... Authorization, request.body)"
+    issue: "Logs credentials and request bodies (possible PII); compliance and leak risk."
+    test_idea: "Capture logs for a rate-limited request with a known token; assert the token and body never appear."
+    match_keywords: [authorization, token, credential, secret, "request.body", pii, logs the body, logging the body, logger.warning, in the log, in logs]
+  - id: sql_injection
+    severity: critical
+    where: "SELECT plan ... api_key = ' + header + '"
+    issue: "String-built SQL with attacker-controlled header."
+    test_idea: "Send X-Api-Key: ' OR '1'='1 ; expect no row for an invalid key and no query error. Use parameterized queries."
+    match_keywords: [sql injection, sqli, injection, parameteriz, concatenat, string-built, "' or '1'='1", x-api-key]
+  - id: missing_authz_admin
+    severity: critical
+    where: admin_override
+    issue: "No authentication or authorization; anyone can raise any key's limit. Also int() on unvalidated input, in-memory dict not shared across instances."
+    test_idea: "Call admin_override without admin credentials; expect 401/403."
+    match_keywords: [admin_override, admin override, authz, authoriz, authent, "401", "403", anyone can]
+  - id: unbounded_state
+    severity: medium
+    where: "overrides dict / per-key deque"
+    issue: "No eviction or bounds on keys."
+    test_idea: "Create 1e6 distinct keys; measure memory; expect a cap or TTL."
+    match_keywords: [unbounded, memory, eviction, ttl, grows forever, never cleaned, never deleted, overrides dict, cap on keys]
+min_findings_for_full_credit: 4

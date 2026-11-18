@@ -1,0 +1,28 @@
+# Themes: collab_conflict, initiative, adapting, failure, debug_story, asking_help,
+# keeping_informed, tradeoffs, ai_usage, why_panw
+questions:
+  - {id: b01, theme: collab_conflict, text: "Tell me about a time you disagreed with a teammate on a technical approach. What did you do?"}
+  - {id: b02, theme: collab_conflict, text: "Describe a time a group project wasn't going well because of how the team was working together. What was your part in fixing it?"}
+  - {id: b03, theme: collab_conflict, text: "Tell me about a time you had to give someone feedback they didn't want to hear."}
+  - {id: b04, theme: initiative, text: "Tell me about a time you noticed a problem nobody had asked you to fix, and fixed it anyway."}
+  - {id: b05, theme: initiative, text: "Describe something you built or improved that went beyond what was expected of you."}
+  - {id: b06, theme: initiative, text: "Tell me about a time you took ownership of something unclear or messy."}
+  - {id: b07, theme: adapting, text: "Tell me about a time requirements changed late. How did you adapt?"}
+  - {id: b08, theme: adapting, text: "Describe a time you had to learn a new tool or codebase quickly to deliver something."}
+  - {id: b09, theme: adapting, text: "Tell me about a time a plan you were confident in didn't work. What did you change?"}
+  - {id: b10, theme: failure, text: "Tell me about a mistake you made at work or school. What happened, and what did you change afterwards?"}
+  - {id: b11, theme: failure, text: "Describe a deadline you missed or nearly missed. What would you do differently?"}
+  - {id: b12, theme: debug_story, text: "Walk me through the hardest bug you've tracked down. How did you narrow it down?"}
+  - {id: b13, theme: debug_story, text: "Tell me about a time something broke in production or in front of users. What did you do first?"}
+  - {id: b14, theme: debug_story, text: "Describe a time your first hypothesis about a problem was wrong. How did you find out?"}
+  - {id: b15, theme: asking_help, text: "Tell me about a time you were stuck. When and how did you ask for help?"}
+  - {id: b16, theme: asking_help, text: "Describe a time you had to get information from someone busy or senior to make progress."}
+  - {id: b17, theme: keeping_informed, text: "Tell me about a time you had to keep people informed while under time pressure."}
+  - {id: b18, theme: keeping_informed, text: "Describe a time you had to deliver bad news about a timeline. How did you communicate it?"}
+  - {id: b19, theme: tradeoffs, text: "Tell me about a time you had to choose between doing it fast and doing it right. What did you choose and why?"}
+  - {id: b20, theme: tradeoffs, text: "Describe a technical decision you made with incomplete information. How did you decide?"}
+  - {id: b21, theme: ai_usage, text: "How do you use AI tools when you code? Walk me through how you prompt and how you verify the output."}
+  - {id: b22, theme: ai_usage, text: "Tell me about a time an AI tool gave you something wrong. How did you catch it?"}
+  - {id: b23, theme: ai_usage, text: "What parts of your work would you never delegate to an AI assistant, and why?"}
+  - {id: b24, theme: why_panw, text: "Why Palo Alto Networks, and what do you know about what we do?"}
+  - {id: b25, theme: why_panw, text: "What about cybersecurity interests you, and which area would you want to grow into?"}

@@ -1,0 +1,11 @@
+--- a/payments.py
++++ b/payments.py
+@@ -25,7 +25,7 @@
+                 txn = self.gateway.charge(amount_cents, metadata={"order_id": order_id})
+             except GatewayError as e:
+                 log.warning("charge failed order=%s attempt=%d error=%s", order_id, attempt, e)
+-                continue
++                raise PaymentFailed(f"order {order_id}: {e}") from e
+             self.store.mark_paid(order_id, txn)
+             log.info("charged order=%s txn=%s", order_id, txn)
+             return {"status": "paid", "txn": txn}

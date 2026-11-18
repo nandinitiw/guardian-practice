@@ -1,0 +1,38 @@
+findings:
+  - id: get_then_set_race
+    severity: high
+    where: "r.get(...) then service.create_order(...) then r.set(...)"
+    issue: "Check-then-act across instances: two concurrent retries both miss the cache and both create orders. Needs an atomic claim (SET NX with a pending marker) before creating."
+    test_idea: "Fire 10 concurrent requests with the same key against two app instances sharing one Redis; expect exactly 1 order and 1 stock decrement."
+    match_keywords: [race, concurren, check-then-act, set nx, setnx, atomic, both create, two requests, at the same time]
+  - id: key_not_scoped
+    severity: high
+    where: "f'idem:{key}'"
+    issue: "Key isn't scoped to the customer or request; another customer (or partner) reusing a key gets someone else's order back (data leak)."
+    test_idea: "Customer B sends customer A's key; expect a 409/ValueError, never A's order in the response."
+    match_keywords: [scope, scoped, another customer, other customer, different customer, someone else, leak, namespace, per customer, conflict]
+  - id: fail_open_duplicates
+    severity: high
+    where: "except redis.RedisError: return service.create_order(...)"
+    issue: "When Redis is down, every retry creates a new order: exactly the duplicate-order bug this feature is meant to stop, during an outage when retries spike."
+    test_idea: "Make r.get raise ConnectionError, send the same keyed request 3 times; expect 1 order (or a 503), not 3."
+    match_keywords: [fail open, fails open, fail-open, redis down, redis is down, rediserror, outage, cache issues, fall back, fallback]
+  - id: no_ttl
+    severity: medium
+    where: "r.set(...) without expiry"
+    issue: "Keys never expire: Redis memory grows forever, and a stale order is returned months later."
+    test_idea: "After a create, assert r.ttl('idem:k1') is between 1 and 86400 seconds."
+    match_keywords: [ttl, expir, expire, never expire, memory, grows, ex=]
+  - id: unbounded_bulk
+    severity: medium
+    where: "for row in request.json['orders']"
+    issue: "No size limit or auth check visible on the partner bulk endpoint; one request can create unlimited orders and drain stock."
+    test_idea: "POST 100,000 orders in one request; expect 413/400 above a documented limit (e.g. 500)."
+    match_keywords: [bulk, limit, unbounded, size, batch size, 413, drain, rate limit, auth]
+  - id: pii_in_logs
+    severity: medium
+    where: "log.info('bulk order for %s', row)"
+    issue: "Logs whole rows with shipping address and phone: PII in logs (compliance, retention)."
+    test_idea: "Capture logs for a bulk request containing phone 555-0100; assert it never appears."
+    match_keywords: [pii, address, phone, log, logs, logging, personal]
+min_findings_for_full_credit: 4

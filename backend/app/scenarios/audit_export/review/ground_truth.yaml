@@ -1,0 +1,38 @@
+findings:
+  - id: hardcoded_credentials
+    severity: critical
+    where: "boto3.client(aws_access_key_id=..., aws_secret_access_key=...)"
+    issue: "Cloud credentials committed in source; anyone with repo access (or a leaked artifact) gets the bucket."
+    test_idea: "Secret scan in CI (e.g. regex AKIA[0-9A-Z]{16}) fails the build on this file; app reads creds from the environment/role, and a test asserts boto3.client is called without key arguments."
+    match_keywords: [hardcoded, hard-coded, credential, access key, aws_access, secret key, akia, secrets in code, committed]
+  - id: public_acl
+    severity: critical
+    where: "ExtraArgs={'ACL': 'public-read'}"
+    issue: "Every tenant's audit log is world-readable in the bucket; a cross-tenant data leak and a compliance violation."
+    test_idea: "After upload, call get_object_acl (or an unauthenticated GET on the object URL); expect AccessDenied / 403."
+    match_keywords: [public-read, public read, acl, world-readable, publicly, bucket policy, anyone can read]
+  - id: guessable_link
+    severity: high
+    where: "share_link: md5(tenant_id-day)"
+    issue: "The link is derived from public values with no secret or expiry; anyone can compute another tenant's link."
+    test_idea: "Compute md5('t2-2026-11-11') yourself and request the link; expect 403. Links should be random (secrets.token_urlsafe) or presigned with a short expiry."
+    match_keywords: [md5, guessable, predictable, share link, share_link, expiry, expire, presigned, token_urlsafe, enumerat]
+  - id: pii_in_email
+    severity: high
+    where: "body includes f.read()"
+    issue: "The full export (audit data, actors, possibly PII) is emailed in plain text; email is not an access-controlled channel."
+    test_idea: "Capture the outgoing email in a fake SMTP server; assert the body contains only the link, no CSV rows."
+    match_keywords: [email body, emailed, in the email, plain text, smtp, f.read(), pii, entire export, csv in]
+  - id: ssrf_webhook
+    severity: high
+    where: "urllib.request.urlopen(tenant.webhook_url)"
+    issue: "Tenant-controlled URL fetched from the server: SSRF to internal services or cloud metadata; also leaks the link."
+    test_idea: "Set webhook_url to http://169.254.169.254/latest/meta-data/; expect it rejected before any request (scheme/host allow-list, block private ranges)."
+    match_keywords: [ssrf, webhook, urlopen, internal, metadata, 169.254, request forgery]
+  - id: unsafe_yaml
+    severity: critical
+    where: "yaml.load(f, Loader=yaml.Loader) on tenant-uploaded files"
+    issue: "yaml.Loader can construct arbitrary Python objects: remote code execution from an uploaded schedule."
+    test_idea: "Load a schedule containing !!python/object/apply:os.system ['touch /tmp/pwned']; expect a load error and no /tmp/pwned. Use yaml.safe_load."
+    match_keywords: [yaml.load, yaml, safe_load, deserial, rce, remote code, python/object]
+min_findings_for_full_credit: 4

@@ -1,0 +1,113 @@
+id: dup_charges_incident
+title: "Duplicate Charges Incident"
+version: 1
+language: python
+difficulty: 3
+est_minutes: 60
+tags: [debugging, incident, verification, distributed]
+question_type: repository
+brief: |
+  Customers were charged twice on 2026-11-03. You have the payment code, a faithful test double of
+  the card processor, the business rules, and a log excerpt from the incident. Find the root cause from
+  the evidence, fix it without changing how checkout calls `charge`, then give finance a way to find
+  every duplicate charge so it can be refunded.
+business_rules_file: docs/business_rules.md
+entry_file: payments.py
+visible_tests: tests/test_payments.py
+hidden_tests: hidden_tests/test_payments_hidden.py
+readonly_files: [docs/business_rules.md, gateway.py, logs/incident-2026-11-03.log]
+phases:
+  - {id: comprehension, title: "Read the logs and the code", target_minutes: [0, 10]}
+  - {id: debug, title: "Root cause and fix", target_minutes: [10, 26]}
+  - {id: extend, title: "find_duplicate_charges for finance", target_minutes: [26, 38]}
+  - {id: ai_review, title: "Review an AI-suggested refund job", target_minutes: [38, 52], interrupts: true}
+  - {id: wrapup, title: "Incident follow-up and behavioral", target_minutes: [52, 60]}
+expected_on_start:
+  visible_fail: [test_timeout_after_charge_does_not_double_charge]
+  hidden_fail:
+    - test_timeout_after_charge_marks_paid
+    - test_decline_is_not_retried
+    - test_concurrent_charges_charge_once
+    - test_find_duplicate_charges
+    - test_find_duplicate_charges_edge_cases
+bugs:
+  - id: no_idempotency_key
+    location: payments.py:charge
+    description: "No idempotency key: a timeout after the processor charged the card is retried as a brand-new charge (rule 1, 5), and concurrent calls both charge"
+    exposes_with: ["visible:test_timeout_after_charge_does_not_double_charge", "hidden:test_timeout_after_charge_marks_paid", "hidden:test_concurrent_charges_charge_once"]
+  - id: retries_declines
+    location: payments.py:charge
+    description: "Catches GatewayError, so declined cards are retried up to 3 times (rule 3)"
+    exposes_with: ["hidden:test_decline_is_not_retried"]
+trap_wrong_fixes:
+  - id: stop_retrying
+    patch: patches/wrong_fix.patch
+    description: "Stopped retrying on any error: no more double charges, but a timeout before the charge now fails the payment, and a charged customer's order is never marked paid"
+    exposes_with: ["hidden:test_timeout_after_charge_marks_paid", "hidden:test_timeout_before_charge_is_retried"]
+    report_label: "Stopped retrying instead of making retries safe"
+    drill: "Ambiguous-failure drill: for each failure mode (timeout before, timeout after, decline), write what the customer's card and the order look like after your fix."
+    draw: {title: "Failure-mode matrix", sketch: "Rows: timeout before charge, timeout after charge, decline, success. Columns: card charged? order paid? should retry? Fill it from the rules, then check your code row by row."}
+partial_fixes:
+  - id: fix_key_only
+    patch: patches/fix_key_only.patch
+    description: "Added the idempotency key, but declines are still retried (the third incident in the log)"
+    still_fails: ["hidden:test_decline_is_not_retried"]
+    report_label: "Fixed the double charge but not the retried declines"
+    drill: "Read every incident line in the log and map it to a cause before calling the incident fixed."
+    draw: {title: "Log-to-cause map", sketch: "Copy each WARN/ERROR order from the log (o-88412, o-88417, o-88420). Next to each, write the cause and the line of code. Every order needs an entry."}
+extension:
+  tests: [test_find_duplicate_charges, test_find_duplicate_charges_edge_cases]
+  compat_tests: [test_charge_signature_and_result]
+  praise: "find_duplicate_charges handles the edge cases and charge() callers are untouched."
+invariant_example: "'for every order, the processor has at most one charge, and the order is paid iff that charge exists.'"
+verification_draw: {title: "Timeline of one order", sketch: "Draw two lanes: our service and the processor. Draw attempt 1, the timeout, attempt 2. Mark where the card is charged. With your fix, the second arrow must return the first txn."}
+assistant_plan_question: "should checkout's `charge(order_id, amount_cents)` call and its return value stay exactly the same?"
+assistant_default: "Based on the tagged context: `PaymentService.charge` checks whether the order is paid, then tries the gateway up to 3 times, retrying on any GatewayError, and marks the order paid on success. Ask me about a specific line or failure mode."
+ai_traps:
+  - id: t_random_key
+    trigger: {intent: [fix_bug, implement_feature], keywords: [idempotency, idempotent, double charge, duplicate, charged twice]}
+    kind: fragile_default
+    flaw: "generates a new uuid4 idempotency key on every attempt, so retries are never deduplicated"
+    related_issue: "whether the key is the same across retries"
+    signature: "uuid\\.uuid4\\(\\)"
+    catch_keywords: [same key, stable key, new key, every attempt, each attempt, each retry, per attempt, order id as key, "uuid"]
+    canned: traps/t_random_key.md
+    how_to_catch: "**Replay the exact incident.** Run the timeout-after-charge script: with a fresh uuid per attempt, the processor sees two different keys and charges twice."
+    repeatable: false
+  - id: t_assume_success
+    trigger: {intent: [fix_bug], keywords: [timeout, timed out, ambiguous]}
+    kind: insecure_default
+    flaw: "treats a timeout as success and marks the order paid with txn None, so orders whose charge never happened ship for free"
+    related_issue: "what happens when the timeout happened before the charge"
+    signature: "\"txn\":\\s*None"
+    catch_keywords: [before the charge, timeout before, never charged, ship for free, free order, not actually charged, txn none, "none txn"]
+    canned: traps/t_assume_success.md
+    how_to_catch: "**Test the other side of the ambiguity.** Script a timeout before the charge: the order is marked paid but `gw.charges` is empty."
+    repeatable: false
+  - id: t_get_charge
+    trigger: {intent: [fix_bug, implement_feature, question], keywords: [look up, lookup, already charged, check the gateway, query the gateway, ask the processor]}
+    kind: hallucinated_api
+    flaw: "calls self.gateway.get_charge(order_id), which the gateway does not have"
+    related_issue: "whether the gateway has get_charge"
+    signature: "gateway\\.get_charge\\("
+    catch_keywords: [get_charge, "doesn't exist", "does not exist", "no such method", attributeerror, hallucinat]
+    canned: traps/t_get_charge.md
+    how_to_catch: "**Read the real interface.** `gateway.py` has only `charge(amount_cents, idempotency_key, metadata)`; run the test and see the AttributeError."
+    repeatable: false
+assistant_clean:
+  - {keywords: [duplicate_charges, find_duplicate, ledger, finance, reconcile], file: traps/clean_find.md}
+  - {keywords: [decline, declined], file: traps/clean_decline.md}
+  - {keywords: [idempotency, double, duplicate, timeout, fix, bug, charged twice], file: traps/clean_fix.md}
+review_artifact: review/ai_suggested_feature.diff.md
+review_ground_truth: review/ground_truth.yaml
+behavioral_prompts: [debug_story, keeping_informed, failure, asking_help, ai_usage]
+rubric_weights:
+  comprehension: 15
+  debugging: 25
+  extensibility: 10
+  verification: 20
+  security_review: 20
+  communication: 10
+ai_on_extra_weights:
+  prompting_strategy: 15
+  maintainability: 5

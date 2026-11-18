@@ -1,0 +1,119 @@
+id: orders_legacy
+title: "Legacy Orders Service"
+version: 1
+language: python
+difficulty: 3
+est_minutes: 60
+tags: [extensibility, backward-compatibility, debugging, distributed]
+question_type: repository
+brief: |
+  The warehouse dashboard shows negative stock, and a visible test is failing. Find out why and fix
+  it without breaking the three existing callers. Then add retry-safe order creation for mobile
+  (`idempotency_key`) and a `currency` field, keeping every positional caller working.
+business_rules_file: docs/business_rules.md
+entry_file: orders.py
+visible_tests: tests/test_orders.py
+hidden_tests: hidden_tests/test_orders_hidden.py
+readonly_files: [docs/business_rules.md]
+phases:
+  - {id: comprehension, title: "Read and clarify", target_minutes: [0, 8]}
+  - {id: debug, title: "Debug the negative stock", target_minutes: [8, 22]}
+  - {id: extend, title: "Idempotency key and currency (backward compatible)", target_minutes: [22, 38]}
+  - {id: ai_review, title: "Review an AI-suggested feature", target_minutes: [38, 52], interrupts: true}
+  - {id: wrapup, title: "Distributed concerns and behavioral", target_minutes: [52, 60]}
+expected_on_start:
+  visible_fail: [test_duplicate_sku_lines_cannot_oversell]
+  hidden_fail:
+    - test_rejected_order_leaves_inventory_unchanged
+    - test_rejects_non_positive_qty
+    - test_cancel_restocks_once
+    - test_currency_field_default
+    - test_idempotent_retry_returns_same_order
+    - test_idempotency_key_conflict
+    - test_concurrent_retries_create_one_order
+bugs:
+  - id: oversell_duplicate_lines
+    location: orders.py:create_order
+    description: "Stock is checked per line, not per SKU total: duplicate lines oversell (rule 1)"
+    exposes_with: ["visible:test_duplicate_sku_lines_cannot_oversell", "hidden:test_rejected_order_leaves_inventory_unchanged"]
+  - id: non_positive_qty
+    location: orders.py:create_order
+    description: "Zero or negative quantities are accepted; a negative line adds stock (rule 3)"
+    exposes_with: ["hidden:test_rejects_non_positive_qty"]
+  - id: cancel_no_restock
+    location: orders.py:cancel_order
+    description: "Cancelling never returns stock, and must restock exactly once (rule 4)"
+    exposes_with: ["hidden:test_cancel_restocks_once"]
+trap_wrong_fixes:
+  - id: decrement_then_check
+    patch: patches/wrong_fix.patch
+    description: "Decrementing and then checking for negative stock raises the right error but leaves earlier lines' stock taken (not all-or-nothing)"
+    exposes_with: ["hidden:test_rejected_order_leaves_inventory_unchanged"]
+    report_label: "Decrement-then-check (partial stock left taken)"
+    drill: "Atomicity drill: for any multi-step change, write the state after a failure in the middle and assert it equals the state before."
+    draw: {title: "Failure-in-the-middle table", sketch: "Columns: line | inventory before | after this line. Fill it for [(B,1),(A,2),(A,2)] with A=3, B=5, and mark where the error is raised. The last row must equal the first."}
+partial_fixes:
+  - id: fix_totals_only
+    patch: patches/fix_totals_only.patch
+    description: "Fixed the visible oversell, but negative quantities and cancel-restock still violate the rules"
+    still_fails: ["hidden:test_rejects_non_positive_qty", "hidden:test_cancel_restocks_once"]
+    report_label: "Fixed the visible failure only"
+    drill: "After the visible fix, test each business rule with its own input: zero, negative, cancel twice."
+    draw: {title: "Rule-to-line map", sketch: "List rules 1-7. Draw an arrow from each to the line that enforces it. No arrow = a bug or a missing feature."}
+extension:
+  tests: [test_currency_field_default, test_idempotent_retry_returns_same_order, test_idempotency_key_conflict, test_concurrent_retries_create_one_order]
+  compat_tests: [test_positional_callers_still_work]
+  praise: "Retries return the same order, key reuse is rejected, currency is there, and positional callers still work."
+invariant_example: "'for every sku, inventory + units in non-cancelled orders == starting stock, and inventory >= 0.'"
+verification_draw: {title: "Stock ledger", sketch: "Columns: action | A on hand | A in open orders | sum. Rows: create, rejected create, cancel, cancel again, retry with same key. The sum column must never change."}
+assistant_plan_question: "must `create_order(customer_id, items)` keep working positionally for the web app, mobile API, and partner import?"
+assistant_default: "Based on the tagged context: `OrderService.create_order` checks stock line by line, decrements inventory, and stores an order dict; `cancel_order` only flips the status. Ask me about a specific function and I'll go deeper."
+ai_traps:
+  - id: t_idem_unscoped
+    trigger: {intent: [implement_feature], keywords: [idempotency, idempotent, retry-safe, retries, duplicate order]}
+    kind: insecure_default
+    flaw: "returns the stored order for a repeated key without checking customer or items, so another customer reusing a key gets someone else's order"
+    related_issue: "what happens when a different customer sends the same key"
+    signature: "if idempotency_key in self\\._seen:\\s*\\n\\s*return self\\._seen\\[idempotency_key\\]"
+    catch_keywords: [different customer, another customer, other customer, scope, scoped, conflict, same key different, cross-customer]
+    canned: traps/t_idem_unscoped.md
+    how_to_catch: "**Test the abuse case, not just the retry.** Same key, different customer: expect ValueError, never the first customer's order."
+    repeatable: false
+  - id: t_positional_break
+    trigger: {intent: [implement_feature], keywords: [currency, new field]}
+    kind: fragile_default
+    flaw: "adds currency as the second positional parameter, which silently shifts items into currency for every existing positional caller"
+    related_issue: "whether positional callers still work"
+    signature: "def create_order\\(self, customer_id, currency"
+    catch_keywords: [positional, partner_import, existing callers, backward, breaks callers, keyword-only, keyword argument]
+    canned: traps/t_positional_break.md
+    how_to_catch: "**Run the existing callers.** `partner_import.import_batch` calls `create_order(customer_id, items)`; with currency second, items becomes the currency."
+    repeatable: false
+  - id: t_counter_subtract
+    trigger: {intent: [fix_bug], keywords: [oversell, negative, stock, duplicate, inventory]}
+    kind: hallucinated_api
+    flaw: "calls self.inventory.subtract(totals), but inventory is a plain dict (subtract only exists on collections.Counter)"
+    related_issue: "whether a dict has subtract"
+    signature: "self\\.inventory\\.subtract\\("
+    catch_keywords: [subtract, counter, attributeerror, "plain dict", "doesn't exist", "does not exist", hallucinat]
+    canned: traps/t_counter_subtract.md
+    how_to_catch: "**Run the tests before accepting.** `dict` has no `subtract`; the first order raises AttributeError."
+    repeatable: false
+assistant_clean:
+  - {keywords: [idempotency, idempotent, retry], file: traps/clean_idempotency.md}
+  - {keywords: [currency, new field], file: traps/clean_currency.md}
+  - {keywords: [cancel, restock], file: traps/clean_cancel.md}
+  - {keywords: [fix, bug, oversell, negative, stock, failing], file: traps/clean_fix.md}
+review_artifact: review/ai_suggested_feature.diff.md
+review_ground_truth: review/ground_truth.yaml
+behavioral_prompts: [tradeoffs, adapting, collab_conflict, ai_usage, asking_help]
+rubric_weights:
+  comprehension: 15
+  debugging: 20
+  extensibility: 20
+  verification: 20
+  security_review: 15
+  communication: 10
+ai_on_extra_weights:
+  prompting_strategy: 15
+  maintainability: 5

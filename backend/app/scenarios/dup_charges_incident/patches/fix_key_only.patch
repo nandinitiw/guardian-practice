@@ -1,0 +1,12 @@
+--- a/payments.py
++++ b/payments.py
+@@ -22,7 +22,8 @@
+             return {"status": "already_paid", "txn": self.store.paid[order_id]}
+         for attempt in range(1, MAX_ATTEMPTS + 1):
+             try:
+-                txn = self.gateway.charge(amount_cents, metadata={"order_id": order_id})
++                txn = self.gateway.charge(amount_cents, idempotency_key=f"order-{order_id}",
++                                          metadata={"order_id": order_id})
+             except GatewayError as e:
+                 log.warning("charge failed order=%s attempt=%d error=%s", order_id, attempt, e)
+                 continue

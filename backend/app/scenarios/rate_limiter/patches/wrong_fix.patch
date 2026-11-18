@@ -1,0 +1,12 @@
+--- a/limiter.py
++++ b/limiter.py
+@@ -14,7 +14,7 @@
+         # drop timestamps that fell out of the window
+         while q and now - q[0] > self.window:
+             q.popleft()
+-        if len(q) > self.limit:
+-            return False
+         q.append(now)
++        if len(q) > self.limit:
++            return False
+         return True

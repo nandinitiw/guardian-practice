@@ -1,0 +1,234 @@
+# Code Review Drill items. Each finding: vuln_class, severity, where, issue, test_idea, fix, match_keywords.
+items:
+  - id: d01_search_sqli
+    title: "Product search endpoint"
+    context: "AI added this endpoint to search products by name."
+    code: |
+      @app.get("/search")
+      def search(q: str, limit: int = 20):
+          sql = f"SELECT id, name, price FROM products WHERE name LIKE '%{q}%' LIMIT {limit}"
+          rows = db.execute(sql).fetchall()
+          log.info("search q=%s returned %d rows", q, len(rows))
+          return [dict(r) for r in rows]
+    findings:
+      - {id: sqli, vuln_class: sql_injection, severity: critical, where: "f-string SQL", issue: "User input interpolated into SQL.", test_idea: "q = \"x' UNION SELECT id, password, 0 FROM users--\"; expect no user rows and a parameterized query.", fix: "Use placeholders: WHERE name LIKE ? with ('%'+q+'%',).", match_keywords: [sql injection, sqli, injection, f-string, parameteriz, union]}
+      - {id: unbounded_limit, vuln_class: unbounded_resource, severity: medium, where: "limit param", issue: "Caller controls LIMIT with no cap; can dump the table.", test_idea: "limit=10000000; expect it clamped to a max (e.g. 100).", fix: "limit = min(max(limit, 1), 100)", match_keywords: [limit, cap, unbounded, dump, pagination, clamp]}
+
+  - id: d02_thumbnail_cmd
+    title: "Thumbnail generator"
+    context: "AI wrote a helper that makes thumbnails from uploaded files."
+    code: |
+      import subprocess
+
+      def make_thumbnail(upload_name: str) -> str:
+          out = f"/tmp/thumbs/{upload_name}.png"
+          cmd = f"convert uploads/{upload_name} -resize 128x128 {out}"
+          subprocess.run(cmd, shell=True, check=False)
+          return out
+    findings:
+      - {id: cmd_injection, vuln_class: command_injection, severity: critical, where: "shell=True with user filename", issue: "Filename goes into a shell string; '; rm -rf ~' runs.", test_idea: "upload_name = 'a.jpg; touch /tmp/pwned'; expect /tmp/pwned NOT created.", fix: "subprocess.run(['convert', path, '-resize', '128x128', out], check=True) with a validated filename.", match_keywords: [command injection, shell=true, shell injection, injection, subprocess]}
+      - {id: errors_ignored, vuln_class: fail_open, severity: medium, where: "check=False", issue: "Failures are ignored; returns a path to a file that may not exist.", test_idea: "Pass a corrupt image; expect an exception, not a missing-file path.", fix: "check=True and handle CalledProcessError.", match_keywords: [check=false, ignore, error handling, exit code, swallow]}
+      - {id: path_in_tmp, vuln_class: path_traversal, severity: medium, where: "out path built from upload_name", issue: "upload_name with ../ writes outside /tmp/thumbs.", test_idea: "upload_name='../../etc/x'; expect rejection.", fix: "Use a generated id for output names; reject separators.", match_keywords: [traversal, "../", path, outside]}
+
+  - id: d03_download_traversal
+    title: "Report download"
+    context: "AI added a route to download generated reports."
+    code: |
+      import os
+      from flask import send_file, request
+
+      BASE = "/srv/reports"
+
+      @app.route("/reports/download")
+      @login_required
+      def download():
+          name = request.args["file"]
+          path = os.path.join(BASE, name)
+          if not os.path.exists(path):
+              return "not found", 404
+          return send_file(path)
+    findings:
+      - {id: traversal, vuln_class: path_traversal, severity: critical, where: "os.path.join(BASE, name)", issue: "'../../etc/passwd' or an absolute path escapes BASE (join drops BASE for absolute paths).", test_idea: "file=../../etc/passwd and file=/etc/passwd; expect 400/404, never file contents.", fix: "Resolve realpath and check it startswith BASE + os.sep; or look up by id.", match_keywords: [traversal, "../", path, os.path.join, absolute, realpath, etc/passwd]}
+      - {id: no_ownership, vuln_class: missing_authz, severity: high, where: "@login_required only", issue: "Any logged-in user can download any user's report.", test_idea: "User B requests user A's report name; expect 403.", fix: "Check report owner == current_user.", match_keywords: [authoriz, ownership, owner, idor, any user, other user, 403]}
+
+  - id: d04_invoices_idor
+    title: "Invoices API"
+    context: "AI implemented GET /users/<id>/invoices."
+    code: |
+      @app.get("/users/<int:user_id>/invoices")
+      @require_login
+      def invoices(user_id):
+          rows = Invoice.query.filter_by(user_id=user_id).all()
+          return jsonify([{"id": r.id, "amount": r.amount, "card_last4": r.card_last4,
+                           "billing_email": r.billing_email} for r in rows])
+    findings:
+      - {id: idor, vuln_class: missing_authz, severity: critical, where: "filter_by(user_id=user_id)", issue: "Checks login but not that user_id is the caller; IDOR.", test_idea: "Log in as user 2, GET /users/1/invoices; expect 403.", fix: "if user_id != current_user.id and not current_user.is_admin: abort(403).", match_keywords: [idor, authoriz, ownership, owner, other user, current_user, "403"]}
+      - {id: pii_exposure, vuln_class: pii_exposure, severity: medium, where: "billing_email in response", issue: "Returns PII the client may not need.", test_idea: "Assert response fields are an allowlist without billing_email.", fix: "Return only fields the UI needs.", match_keywords: [pii, email, data minim, exposure, sensitive]}
+
+  - id: d05_login_logging
+    title: "Login handler logging"
+    context: "AI added debug logging to the login handler to investigate failures."
+    code: |
+      def login(request):
+          body = request.json()
+          logger.info("login attempt: %s", body)
+          user = users.get(body["email"])
+          if not user or not check_pw(body["password"], user.pw_hash):
+              logger.warning("bad login for %s with password %s", body["email"], body["password"])
+              return 401, {"error": "invalid credentials"}
+          token = issue_token(user)
+          logger.debug("issued token %s to %s", token, user.email)
+          return 200, {"token": token}
+    findings:
+      - {id: password_logged, vuln_class: secrets_in_logs, severity: critical, where: "logger.info body / logger.warning password", issue: "Passwords (often reused, sometimes correct with a typo) land in logs.", test_idea: "Capture logs for a failed login with password 'Hunter2!'; assert it never appears.", fix: "Log user id / email hash and outcome only.", match_keywords: [password, logs, logging, log, secret, credential, body]}
+      - {id: token_logged, vuln_class: secrets_in_logs, severity: high, where: "logger.debug issued token", issue: "Session tokens in logs allow account takeover by anyone with log access.", test_idea: "Enable DEBUG, log in; assert token string not in captured logs.", fix: "Never log tokens; log a token id or prefix hash.", match_keywords: [token, debug, session]}
+      - {id: email_pii, vuln_class: secrets_in_logs, severity: medium, where: "emails in log lines", issue: "Emails are PII; compliance (GDPR) and retention risk.", test_idea: "Assert logs contain a user id, not the raw email.", fix: "Log user ids.", match_keywords: [email, pii, gdpr, compliance]}
+
+  - id: d06_authz_fail_open
+    title: "Permission check helper"
+    context: "AI wrapped the policy service call so outages don't break the app."
+    code: |
+      def can_access(user, resource):
+          try:
+              resp = policy_client.check(user.id, resource.id, timeout=0.2)
+              return resp.allowed
+          except Exception:
+              # policy service flaky; don't block users
+              return True
+    findings:
+      - {id: fail_open, vuln_class: fail_open, severity: critical, where: "except Exception: return True", issue: "Any error (timeout, outage, bug) grants access.", test_idea: "Mock policy_client.check to raise TimeoutError; expect can_access is False.", fix: "Fail closed; return False and alert. Maybe a short cached allow-list for read-only paths.", match_keywords: [fail open, fails open, fail-open, fail closed, return true, except exception, outage]}
+      - {id: swallowed, vuln_class: observability, severity: medium, where: "bare except with no logging", issue: "Errors are invisible; outages go unnoticed.", test_idea: "Force an error; assert a warning log and a metric increment.", fix: "Log and count failures.", match_keywords: [log, swallow, silent, metric, monitor, observ]}
+      - {id: short_timeout, vuln_class: fragile_api, severity: low, where: "timeout=0.2", issue: "Aggressive timeout makes the fail-open path common under load.", test_idea: "Simulate 300ms latency; expect a deny (after fix), not an allow.", fix: "Tune timeout with retries; fail closed.", match_keywords: [timeout, 0.2, latency]}
+
+  - id: d07_coupon_race
+    title: "Coupon redemption"
+    context: "AI implemented single-use coupon redemption."
+    code: |
+      def redeem(user_id, code):
+          coupon = db.query("SELECT id, used FROM coupons WHERE code = ?", (code,)).one()
+          if coupon.used:
+              raise ValueError("already used")
+          apply_discount(user_id, coupon.id)
+          db.execute("UPDATE coupons SET used = 1 WHERE id = ?", (coupon.id,))
+          db.commit()
+    findings:
+      - {id: race, vuln_class: race_condition, severity: high, where: "check-then-act on coupon.used", issue: "Two concurrent requests both read used=0 and both apply the discount.", test_idea: "Fire 20 concurrent redeem() calls with one code; expect exactly 1 discount applied.", fix: "Atomic UPDATE ... SET used=1 WHERE id=? AND used=0 and check rowcount, inside a transaction.", match_keywords: [race, concurren, check-then-act, toctou, atomic, lock, transaction, double]}
+      - {id: order, vuln_class: race_condition, severity: medium, where: "apply_discount before marking used", issue: "If the UPDATE fails, the discount stays applied (non-atomic).", test_idea: "Make the UPDATE raise; expect no discount applied (rollback).", fix: "Mark used first in the same transaction, then apply.", match_keywords: [rollback, non-atomic, order, partial, fails after]}
+
+  - id: d08_webhook_tls
+    title: "Partner webhook client"
+    context: "AI fixed 'SSL errors' when calling a partner API."
+    code: |
+      import requests
+
+      def send_event(url, payload, api_key):
+          r = requests.post(url, json=payload, headers={"Authorization": f"Bearer {api_key}"},
+                            verify=False)
+          if r.status_code >= 500:
+              return send_event(url, payload, api_key)
+          return r.json()
+    findings:
+      - {id: tls_off, vuln_class: tls_verification_off, severity: critical, where: "verify=False", issue: "Disables certificate checks; MITM can read the bearer token.", test_idea: "Point at a server with a self-signed cert; expect an SSLError, not success.", fix: "Remove verify=False; fix the CA bundle.", match_keywords: [verify=false, tls, ssl, certificate, mitm, man-in-the-middle]}
+      - {id: retry_unbounded, vuln_class: unbounded_resource, severity: high, where: "recursive retry on 5xx", issue: "Infinite recursion with no backoff; hammers the partner and hits RecursionError.", test_idea: "Mock the server to always return 503; expect at most N attempts with backoff.", fix: "Bounded retries with exponential backoff and jitter.", match_keywords: [retry, recurs, backoff, infinite, unbounded, cap]}
+      - {id: no_timeout, vuln_class: unbounded_resource, severity: medium, where: "requests.post without timeout", issue: "Hangs forever if the partner stalls.", test_idea: "Mock a server that never responds; expect a timeout within ~10s.", fix: "timeout=(3, 10).", match_keywords: [timeout, hang]}
+
+  - id: d09_hallucinated_api
+    title: "Cache helper"
+    context: "AI added a TTL cache around the user lookup."
+    code: |
+      from functools import lru_cache
+
+      @lru_cache(maxsize=1024, ttl=300)
+      def get_user(user_id):
+          return db.fetch_user(user_id)
+
+      def invalidate(user_id):
+          get_user.cache_delete(user_id)
+    findings:
+      - {id: ttl_param, vuln_class: hallucinated_api, severity: high, where: "lru_cache(ttl=300)", issue: "functools.lru_cache has no ttl parameter; TypeError at import.", test_idea: "Import the module; expect it to import (it won't). Run before accepting.", fix: "Use cachetools.TTLCache or a manual timestamp check.", match_keywords: [ttl, lru_cache, no ttl, doesn't exist, does not exist, typeerror, hallucinat, not a parameter]}
+      - {id: cache_delete, vuln_class: hallucinated_api, severity: high, where: "get_user.cache_delete", issue: "lru_cache only has cache_clear(); cache_delete doesn't exist.", test_idea: "Call invalidate(1); expect AttributeError today.", fix: "cache_clear() or a real keyed cache.", match_keywords: [cache_delete, cache_clear, attributeerror, doesn't exist, does not exist]}
+      - {id: stale_authz, vuln_class: stale_data, severity: medium, where: "caching user objects", issue: "Cached user (roles, disabled flag) stays stale for minutes after a change.", test_idea: "Disable a user, call get_user; expect disabled=True immediately.", fix: "Invalidate on write; don't cache auth-relevant fields.", match_keywords: [stale, roles, disabled, permission, invalidat]}
+
+  - id: d10_pickle_session
+    title: "Session restore"
+    context: "AI added 'remember my cart' by storing it in a cookie."
+    code: |
+      import base64, pickle
+
+      def save_cart(resp, cart):
+          resp.set_cookie("cart", base64.b64encode(pickle.dumps(cart)).decode())
+
+      def load_cart(req):
+          raw = req.cookies.get("cart")
+          return pickle.loads(base64.b64decode(raw)) if raw else []
+    findings:
+      - {id: deser, vuln_class: insecure_deserialization, severity: critical, where: "pickle.loads on cookie", issue: "Attacker-controlled pickle = remote code execution.", test_idea: "Craft a pickle whose __reduce__ touches /tmp/pwned; expect load_cart to reject it.", fix: "Use JSON plus an HMAC signature, or store the cart server-side.", match_keywords: [pickle, deserial, rce, remote code, __reduce__]}
+      - {id: unsigned, vuln_class: tampering, severity: high, where: "unsigned cookie", issue: "Client can edit prices/quantities in the cart.", test_idea: "Modify the cookie's price; expect checkout to use server prices.", fix: "Sign cookies; never trust client prices.", match_keywords: [sign, hmac, tamper, integrity, price]}
+      - {id: cookie_flags, vuln_class: misconfiguration, severity: low, where: "set_cookie without flags", issue: "No Secure/HttpOnly/SameSite.", test_idea: "Assert Set-Cookie includes Secure; HttpOnly; SameSite=Lax.", fix: "Set the flags.", match_keywords: [httponly, secure flag, samesite, cookie flag]}
+
+  - id: d11_jwt_none
+    title: "JWT verification"
+    context: "AI made token parsing 'more flexible' for a new client."
+    code: |
+      import jwt
+
+      def current_user(token):
+          header = jwt.get_unverified_header(token)
+          if header.get("alg") == "none":
+              claims = jwt.decode(token, options={"verify_signature": False})
+          else:
+              claims = jwt.decode(token, SECRET, algorithms=[header["alg"]])
+          return claims["sub"]
+    findings:
+      - {id: alg_none, vuln_class: weak_jwt, severity: critical, where: "alg == none branch", issue: "Unsigned tokens accepted; anyone can be any user.", test_idea: "Send a token with alg=none and sub=admin; expect 401.", fix: "Never accept none; verify signature always.", match_keywords: [alg none, "none", verify_signature, unsigned, signature]}
+      - {id: alg_confusion, vuln_class: weak_jwt, severity: high, where: "algorithms=[header['alg']]", issue: "Trusting the token's own alg enables algorithm confusion (e.g. HS256 with a public key).", test_idea: "Sign with HS256 using the RSA public key; expect rejection.", fix: "algorithms=['RS256'] (fixed allow-list).", match_keywords: [algorithm confusion, "header['alg']", allow-list, allowlist, hs256, rs256, attacker-chosen]}
+      - {id: no_exp, vuln_class: weak_jwt, severity: medium, where: "claims use", issue: "No audience/issuer checks; expiry relies on defaults.", test_idea: "Token with wrong aud; expect 401.", fix: "Pass audience= and issuer=; require exp.", match_keywords: [audience, aud, issuer, exp, expir]}
+
+  - id: d12_preview_ssrf
+    title: "Link preview"
+    context: "AI added link previews for URLs pasted in chat."
+    code: |
+      import requests
+      from bs4 import BeautifulSoup
+
+      def preview(url: str) -> dict:
+          html = requests.get(url, timeout=5).text
+          soup = BeautifulSoup(html, "html.parser")
+          return {"title": soup.title.string if soup.title else url,
+                  "image": (soup.find("meta", property="og:image") or {}).get("content")}
+    findings:
+      - {id: ssrf, vuln_class: ssrf, severity: critical, where: "requests.get(url)", issue: "Server fetches any URL, including http://169.254.169.254/ and internal services.", test_idea: "url=http://169.254.169.254/latest/meta-data/; expect rejection before any request.", fix: "Allow only http(s), resolve DNS and block private/link-local ranges, disable redirects or re-check them.", match_keywords: [ssrf, internal, metadata, 169.254, localhost, private ip, request forgery]}
+      - {id: unbounded_body, vuln_class: unbounded_resource, severity: medium, where: ".text on unknown response", issue: "Downloads arbitrarily large bodies into memory.", test_idea: "Serve a 2 GB response; expect the fetch to abort at a size cap.", fix: "stream=True and read at most N bytes; check Content-Type.", match_keywords: [size, large, memory, stream, unbounded, cap]}
+      - {id: redirects, vuln_class: ssrf, severity: medium, where: "default redirects", issue: "Allowed URL can redirect to an internal one.", test_idea: "Public URL that 302s to http://127.0.0.1:8000/admin; expect blocked.", fix: "allow_redirects=False or validate each hop.", match_keywords: [redirect, 302]}
+
+  - id: d13_upload_unbounded
+    title: "CSV import"
+    context: "AI wrote an endpoint to import customer CSVs."
+    code: |
+      @app.post("/import")
+      async def import_csv(file: UploadFile):
+          data = await file.read()
+          rows = list(csv.DictReader(io.StringIO(data.decode())))
+          for r in rows:
+              Customer.create(**r)
+          return {"imported": len(rows)}
+    findings:
+      - {id: unbounded_read, vuln_class: unbounded_resource, severity: high, where: "await file.read()", issue: "Reads the whole upload into memory; a big file takes the worker down.", test_idea: "Upload 1 GB; expect 413 and memory stays bounded.", fix: "Enforce a max size; stream and process in chunks.", match_keywords: [memory, size, large, unbounded, 413, stream, read()]}
+      - {id: mass_assignment, vuln_class: mass_assignment, severity: high, where: "Customer.create(**r)", issue: "CSV columns map straight onto model fields (e.g. is_admin, credit_limit).", test_idea: "CSV with an is_admin column set to true; expect it ignored.", fix: "Allow-list columns and validate types.", match_keywords: [mass assign, "**r", column, allow-list, allowlist, arbitrary field, is_admin]}
+      - {id: no_authz, vuln_class: missing_authz, severity: medium, where: "no auth dependency", issue: "Anyone can import customers.", test_idea: "Call without credentials; expect 401.", fix: "Require an admin dependency.", match_keywords: [auth, authoriz, authent, "401", anyone]}
+
+  - id: d14_card_storage
+    title: "Saved payment methods"
+    context: "AI added 'save card for next time' to checkout."
+    code: |
+      def save_payment(user, card_number, exp, cvv, national_id=None):
+          db.execute(
+              "INSERT INTO payment_methods (user_id, card_number, exp, cvv, national_id) VALUES (?,?,?,?,?)",
+              (user.id, card_number, exp, cvv, national_id),
+          )
+          audit.info("user %s saved card %s", user.id, card_number)
+    findings:
+      - {id: pan_storage, vuln_class: compliance, severity: critical, where: "card_number column", issue: "Storing full PANs puts the system in PCI DSS scope; breach exposes cards.", test_idea: "After save, SELECT the row; expect only a processor token and last4.", fix: "Tokenize with the payment processor; store token + last4.", match_keywords: [pci, card number, pan, tokeniz, full card, compliance]}
+      - {id: cvv, vuln_class: compliance, severity: critical, where: "cvv column", issue: "CVV must never be stored after authorization (PCI).", test_idea: "Assert the schema has no cvv column.", fix: "Drop it.", match_keywords: [cvv, cvc, security code]}
+      - {id: pan_in_logs, vuln_class: secrets_in_logs, severity: high, where: "audit.info(... card_number)", issue: "Full card number in logs.", test_idea: "Capture logs; assert no 13-19 digit sequences.", fix: "Log last4 only.", match_keywords: [log, audit, logs]}
+      - {id: national_id, vuln_class: compliance, severity: high, where: "national_id", issue: "Collecting a national ID with no purpose, retention limit, or encryption.", test_idea: "Assert national_id is not persisted (or is encrypted with a retention job).", fix: "Don't collect it; if required, encrypt and set retention.", match_keywords: [national id, national_id, ssn, retention, encrypt, gdpr]}

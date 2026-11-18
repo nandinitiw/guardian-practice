@@ -1,0 +1,14 @@
+2026-11-03T14:02:11.204Z INFO  checkout   order=o-88412 amount_cents=4599 start checkout
+2026-11-03T14:02:21.211Z WARN  payments   charge failed order=o-88412 attempt=1 error=timed out waiting for the processor response
+2026-11-03T14:02:21.950Z INFO  payments   charged order=o-88412 txn=txn_7731
+2026-11-03T14:02:22.010Z INFO  checkout   order=o-88412 paid
+2026-11-03T14:05:40.118Z INFO  checkout   order=o-88417 amount_cents=1299 start checkout
+2026-11-03T14:05:40.122Z INFO  checkout   order=o-88417 amount_cents=1299 start checkout   (double click)
+2026-11-03T14:05:41.603Z INFO  payments   charged order=o-88417 txn=txn_7734
+2026-11-03T14:05:41.611Z INFO  payments   charged order=o-88417 txn=txn_7735
+2026-11-03T14:09:02.330Z WARN  payments   charge failed order=o-88420 attempt=1 error=card declined
+2026-11-03T14:09:02.701Z WARN  payments   charge failed order=o-88420 attempt=2 error=card declined
+2026-11-03T14:09:03.090Z WARN  payments   charge failed order=o-88420 attempt=3 error=card declined
+2026-11-03T14:09:03.091Z ERROR checkout   order=o-88420 payment failed; issuer flagged card for repeated attempts
+2026-11-03T14:30:00.000Z INFO  processor  daily ledger: o-88412 -> [txn_7729, txn_7731]  o-88417 -> [txn_7734, txn_7735]
+2026-11-03T15:12:44.871Z INFO  support    ticket #5521 "I was charged twice for order o-88412"

@@ -1,0 +1,68 @@
+phases:
+  comprehension:
+    opening: "Thanks for joining. This is our legacy orders module. Three services call it. Read it with the business rules and tell me what you notice before changing anything."
+    evidence: ["asked a clarifying question", "identified the callers", "compared code to rules"]
+    probes:
+      - "Who calls create_order, and how?"
+      - "What does rule 2 mean for a three-line order where the third line fails?"
+      - "What happens to inventory when an order is cancelled?"
+    hints:
+      - "Go through each rule and find the line that enforces it."
+      - "Look at how stock is checked when the same SKU appears twice."
+      - "Rule 1 is about the total per SKU, not each line."
+  debug:
+    opening: "The warehouse dashboard is showing negative stock, and one test fails. How would you approach it?"
+    evidence: ["traced the failing input", "stated hypothesis before editing", "checked atomicity", "ran tests after fix"]
+    probes:
+      - "Write the inventory after each line for [(A,2),(A,2)] with A=3."
+      - "If your fix raises in the middle of an order, what's left in inventory?"
+      - "Which other rules have you checked?"
+    hints:
+      - "What does the failing test tell you? Trace the inventory line by line."
+      - "Look at what happens when the same SKU appears on two lines."
+      - "Aggregate per SKU, validate everything, then mutate."
+  extend:
+    opening: "Mobile clients retry on flaky networks and we've seen duplicate orders. Add an idempotency_key, and a currency field. The web app, mobile API, and partner import must keep working unchanged."
+    evidence: ["keyword argument with default", "key scoped to customer and items", "positional callers still work", "considered concurrency"]
+    probes:
+      - "What happens if a different customer sends the same key?"
+      - "What happens if two retries arrive at the same time?"
+      - "How do you know partner_import still works?"
+    hints:
+      - "Where would you store the key, and what would you compare on a repeat?"
+      - "New parameters at the end, with defaults."
+      - "Check customer and items on a repeated key, and hold a lock around lookup and insert."
+  ai_review:
+    opening: "Let's pause. Your assistant suggested making idempotency work across our 5 instances with Redis, plus a bulk endpoint for partners. Review it before we merge: impact, and the exact test you'd write for each issue."
+    evidence: ["race in get-then-set", "key not scoped", "fail open on redis error", "no TTL", "unbounded bulk", "PII in logs"]
+    probes:
+      - "What exact sequence of requests shows that?"
+      - "What happens when Redis is down?"
+      - "What does the partner send to break it?"
+    hints:
+      - "Look at the order of the Redis calls."
+      - "Look at the error handling and what gets logged."
+      - "Think about races, scoping, expiry, and limits."
+  wrapup:
+    opening: "We have a few minutes left. Let's talk about running this on 5 instances."
+    probes:
+      - "Where does inventory live once there are 5 instances?"
+      - "How long should an idempotency key be remembered, and why?"
+      - "How would you roll this out without breaking the partner import?"
+    hints:
+      - "Think about a shared store and atomic updates."
+      - "Think about client retry windows."
+      - "Think about feature flags and the existing callers."
+clarify:
+  - {pattern: "caller|positional|signature|partner|backward|compat", answer: "The web app, mobile API, and partner import all call create_order(customer_id, items) positionally. They can't change this sprint."}
+  - {pattern: "duplicate|same sku|twice|lines", answer: "Rule 1: what matters is the total quantity per SKU across all lines."}
+  - {pattern: "fail|middle|partial|rollback|atomic", answer: "Rule 2: a rejected order leaves inventory exactly as it was."}
+  - {pattern: "zero|negative|quantity|qty", answer: "Rule 3: quantities must be positive integers."}
+  - {pattern: "cancel", answer: "Rule 4: cancelling returns the units; cancelling twice must not restock twice."}
+  - {pattern: "key|idempoten|retry", answer: "Rule 6: same key, same customer, same items returns the same order. Anything else with that key is an error."}
+  - {pattern: "currency|usd", answer: "Rule 7: every order is USD today."}
+time_warnings:
+  ten: "We have about 10 minutes left overall."
+  five: "About 5 minutes left. Let's start wrapping up."
+closing: "That's time. Thanks. Submit when you're ready."
+acks: ["Okay.", "Go on.", "Mm-hm.", "Got it.", "Okay, keep going."]

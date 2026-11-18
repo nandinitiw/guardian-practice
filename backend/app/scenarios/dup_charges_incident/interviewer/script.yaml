@@ -1,0 +1,68 @@
+phases:
+  comprehension:
+    opening: "Thanks for joining. Yesterday customers were charged twice. You have the code, a test double of our processor, the rules, and a log excerpt. Start with the evidence: what do the logs tell you?"
+    evidence: ["read the log before the code", "named each incident order", "asked a clarifying question"]
+    probes:
+      - "Walk me through o-88412 line by line. What do you think happened at the processor?"
+      - "What's different about o-88417?"
+      - "And o-88420?"
+    hints:
+      - "Line up each WARN in the log with the ledger line at 14:30."
+      - "A timeout doesn't tell you whether the card was charged."
+      - "Compare what the processor supports (rule 5) with what the code sends."
+  debug:
+    opening: "What's your hypothesis, and how will you prove it before you change anything?"
+    evidence: ["stated hypothesis before editing", "reproduced with the fake gateway", "fixed all three incident causes", "ran tests after fix"]
+    probes:
+      - "Which FakeGateway script reproduces o-88412?"
+      - "After your fix, what happens if the timeout happened before the charge?"
+      - "Does your fix also cover the double click?"
+      - "What should happen on a decline?"
+    hints:
+      - "Reproduce the incident with FakeGateway(script=[...]) before changing payments.py."
+      - "Look at what the code sends the processor on each attempt."
+      - "Use a key that's the same for every attempt of the same order, and don't retry declines."
+  extend:
+    opening: "Finance needs to refund affected customers. Add find_duplicate_charges(ledger) as described in rule 7, without touching how checkout calls charge."
+    evidence: ["edge cases tested", "kept first charge", "signature unchanged"]
+    probes:
+      - "What should it return for an order charged three times?"
+      - "What about ledger entries with no order id?"
+    hints:
+      - "Walk the ledger once, in order."
+      - "Remember the first txn per order; everything after it is a duplicate."
+      - "Skip entries with no order id."
+  ai_review:
+    opening: "Let's pause. Your assistant drafted the automated refund job. Review it before we run it against production: impact, and the exact test for each issue."
+    evidence: ["refund not idempotent", "matches by amount not order", "float money", "PAN in logs", "marks refunded on failure", "no authz"]
+    probes:
+      - "What happens if this job runs twice?"
+      - "What exact ledger would make it refund the wrong customer?"
+      - "Is there anything here a compliance team would flag?"
+    hints:
+      - "Think about reruns and partial failures."
+      - "Look at how charges are grouped and how money is computed."
+      - "Look at what gets logged and who can trigger it."
+  wrapup:
+    opening: "A few minutes left. Let's talk about the incident follow-up."
+    probes:
+      - "What would you put in the postmortem's action items?"
+      - "What alert would have caught this before support did?"
+      - "How would you safely run the refunds?"
+    hints:
+      - "Think about prevention, detection, and recovery."
+      - "Think about a metric on charges per order."
+      - "Think about dry runs and idempotent refunds."
+clarify:
+  - {pattern: "timeout|timed out", answer: "Rule 2: a timeout is ambiguous. The processor may or may not have charged."}
+  - {pattern: "decline", answer: "Rule 3: declines are final. Issuers flag repeated attempts."}
+  - {pattern: "key|idempoten", answer: "Rule 5: the processor remembers a key for 24 hours and returns the original transaction."}
+  - {pattern: "gateway|fake|processor|test double", answer: "gateway.py behaves like the real processor. Treat it as fixed; you can't change it."}
+  - {pattern: "double click|concurren|twice|same time", answer: "Checkout can call charge more than once for the same order, including at the same time."}
+  - {pattern: "signature|caller|return", answer: "Rule 6: checkout and the retry job call charge(order_id, amount_cents) and read status and txn."}
+  - {pattern: "ledger|finance|refund", answer: "Rule 7: finance needs the extra txn ids per order, in time order, so they can refund them."}
+time_warnings:
+  ten: "We have about 10 minutes left overall."
+  five: "About 5 minutes left. Let's start wrapping up."
+closing: "That's time. Thanks. Submit when you're ready."
+acks: ["Okay.", "Go on.", "Mm-hm.", "Got it.", "Okay, keep going."]

@@ -1,0 +1,67 @@
+phases:
+  comprehension:
+    opening: "Thanks for joining. This is a small rate limiter our gateway team uses. Take a few minutes to read the code and the business rules, and tell me what you notice before you change anything."
+    evidence: ["asked a clarifying question", "compared code to business_rules.md", "named the window boundary rule"]
+    probes:
+      - "What does now - q[0] represent?"
+      - "What should happen at exactly t = window seconds after the first request?"
+      - "Which callers depend on allow() today?"
+    hints:
+      - "Read rule 2 in the business rules slowly, then find the line of code that implements it."
+      - "Look at both comparisons in allow(). Does each one match the rule it implements?"
+      - "Consider the difference between > and >= in both the eviction loop and the limit check."
+  debug:
+    opening: "A teammate says this lets too many requests through, and one visible test fails. How would you approach it?"
+    evidence: ["traced test by hand", "stated hypothesis before editing", "stated invariant", "ran test after fix"]
+    probes:
+      - "Trace your fix on the failing test. What is in the deque after each call?"
+      - "What happens if a blocked client keeps retrying every second?"
+      - "What's the invariant on the deque after allow() returns?"
+    hints:
+      - "What does the failing test tell you? Can you trace it by hand and write the deque after each call?"
+      - "Look at what happens right before the length check."
+      - "Consider the difference between > and >= at the limit."
+  extend:
+    opening: "Nice. Now add retry_after(ip, now) that tells a client how many seconds until its next request would be allowed. Existing callers of allow() must keep working."
+    evidence: ["kept allow signature", "no duplicated eviction logic", "tested edge cases", "state not mutated by retry_after"]
+    probes:
+      - "Does calling retry_after change any state?"
+      - "What does retry_after return at exactly t = window after the oldest request?"
+      - "Where does your eviction rule live now? Is it in one place?"
+    hints:
+      - "What determines when the next slot frees up? Write the deque for a full client and look at it."
+      - "Look at the oldest timestamp in the deque."
+      - "The wait is the time until the oldest allowed request expires: q[0] + window - now."
+  ai_review:
+    opening: "Let's pause your implementation for a moment. Your assistant suggested a feature: per-API-key limits, an admin override, and logging of rejected requests. Before we merge it, review it for me. For each issue, tell me the impact and the exact test you'd write to expose it."
+    evidence: ["found spoofable header", "found fail-open", "found secrets in logs", "found SQL injection", "found missing authz", "gave concrete test per finding"]
+    probes:
+      - "What exact input would you send to prove that?"
+      - "What's the production impact if this ships as is?"
+      - "Is there anything here that would be a compliance problem?"
+    hints:
+      - "Look at every place that reads from the request. Which values does an attacker control?"
+      - "Look at the error handling and the logging lines."
+      - "Think about injection, authorization, and what ends up in the logs."
+  wrapup:
+    opening: "We have a few minutes left. Let's talk production."
+    probes:
+      - "Memory: what happens to the dict of IPs over a week?"
+      - "Thread safety: two requests at once for the same IP?"
+      - "How would you make this work across 5 gateway instances?"
+    hints:
+      - "Think about what never gets deleted."
+      - "What happens if two threads read len(q) at the same time?"
+      - "Where would the shared state live, and what happens if that store is down?"
+time_warnings:
+  ten: "We have about 10 minutes left overall."
+  five: "About 5 minutes left. Let's start wrapping up."
+closing: "That's time. Thanks, this was a good conversation. Submit when you're ready and we'll look at the report."
+acks: ["Okay.", "Go on.", "Mm-hm.", "Got it.", "Okay, keep going."]
+clarify:
+  - {pattern: "q\\[0\\]|oldest|now - ", answer: "`q[0]` is the oldest timestamp still in the deque for that IP, so `now - q[0]` is how old it is."}
+  - {pattern: "exact|boundary|exactly|= ?window|equal", answer: "Rule 2 is the source of truth there: a timestamp exactly `window` seconds old has expired."}
+  - {pattern: "denied|blocked|reject|retry", answer: "Rule 3 covers that: only allowed requests count. Denied ones shouldn't extend a lockout."}
+  - {pattern: "signature|caller|backward|compat|return type", answer: "Other services call `allow(ip, now)` and expect a bool. That can't change."}
+  - {pattern: "timestamp|order|clock|decreas", answer: "Callers pass seconds, ints or floats, non-decreasing per IP."}
+  - {pattern: "memory|grow|evict|cleanup", answer: "Nothing cleans it up today. Worth keeping in mind for later."}
